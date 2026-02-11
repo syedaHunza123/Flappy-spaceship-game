@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Flappy Spaceship</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap');
+
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #050510;
+            overflow: hidden;
+            font-family: 'Press Start 2P', cursive;
+            touch-action: none; /* Prevent browser zooming/scrolling */
+        }
+
+        #gameCanvas {
+            display: block;
+            width: 100%;
+            height: 100vh;
+        }
+
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            text-align: center;
+        }
+
+        .title {
+            color: #00ffff;
+            text-shadow: 4px 4px 0px #ff00ff;
+            font-size: 40px;
+            margin-bottom: 20px;
+            animation: float 3s ease-in-out infinite;
+        }
+
+        .score-hud {
+            position: absolute;
+            top: 10%;
+            font-size: 48px;
+            color: white;
+            text-shadow: 2px 2px 0 #000;
+            z-index: 10;
+        }
+
+        .message-box {
+            background: rgba(0, 0, 20, 0.85);
+            border: 4px solid #00ffff;
+            padding: 30px;
+            border-radius: 10px;
+            box-shadow: 0 0 20px #ff00ff;
+            pointer-events: auto;
+            display: none;
+        }
+
+        .btn {
+            background: #ff00ff;
+            color: white;
+            border: none;
+            padding: 15px 30px;
+            font-family: 'Press Start 2P', cursive;
+            font-size: 16px;
+            cursor: pointer;
+            margin-top: 20px;
+            transition: transform 0.1s;
+            border-bottom: 4px solid #aa00aa;
+        }
+
+        .btn:active {
+            transform: translateY(4px);
+            border-bottom: 0px;
+        }
+
+        @keyframes float {
+            0% { transform: translateY(0px); }
+            50% { transform: translateY(-10px); }
+            100% { transform: translateY(0px); }
+        }
+
+        /* Scanline effect */
+        .scanlines {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: linear-gradient(
+                to bottom,
+                rgba(255,255,255,0),
+                rgba(255,255,255,0) 50%,
+                rgba(0,0,0,0.1) 50%,
+                rgba(0,0,0,0.1)
+            );
+            background-size: 100% 4px;
+            pointer-events: none;
+            z-index: 100;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="scanlines"></div>
+    <canvas id="gameCanvas"></canvas>
+
+    <div id="ui-layer">
+        <div id="scoreHud" class="score-hud">0</div>
+
+        <div id="startScreen" class="message-box" style="display: block;">
+            <h1 class="title">NEON FLIGHT</h1>
+            <p style="color: #ccc; font-size: 12px; line-height: 1.5;">TAP, CLICK, or SPACE<br>TO BOOST</p>
+            <button class="btn" id="startBtn">LAUNCH</button>
+        </div>
+
+        <div id="gameOverScreen" class="message-box">
+            <h1 style="color: #ff0055; margin-bottom: 10px;">SYSTEM FAILURE</h1>
+            <p style="color: white; margin-bottom: 5px;">SCORE: <span id="finalScore" style="color: #00ffff">0</span></p>
+            <p style="color: #aaa; font-size: 12px;">BEST: <span id="bestScore">0</span></p>
+            <button class="btn" id="restartBtn">RETRY MISSION</button>
+        </div>
+    </div>
+
+    <script>
+        // --- Game Constants & Setup ---
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        // UI Elements
+        const uiScore = document.getElementById('scoreHud');
+        const startScreen = document.getElementById('startScreen');
+        const gameOverScreen = document.getElementById('gameOverScreen');
+        const finalScoreEl = document.getElementById('finalScore');
+        const bestScoreEl = document.getElementById('bestScore');
+        const startBtn = document.getElementById('startBtn');
+        const restartBtn = document.getElementById('restartBtn');
+
+        // Game State
+        let gameState = 'START'; // START, PLAYING, GAMEOVER
+        let frames = 0;
+        let score = 0;
+        let highScore = localStorage.getItem('flappySpaceshipHighScore') || 0;
+        let speedMultiplier = 1;
+
+        // Resize Canvas
+        function resize() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        // --- Game Objects ---
+
+        const spaceship = {
+            x: 50,
+            y: 150,
+            w: 40,
+            h: 30,
+            radius: 12, // For collision
+            velocity: 0,
+            gravity: 0.25,
+            jumpStrength: 4.6,
+            rotation: 0,
+            
+            draw: function() {
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                
+                // Rotation based on velocity
+                this.rotation = Math.min(Math.PI / 4, Math.max(-Math.PI / 4, (this.velocity * 0.1)));
+                ctx.rotate(this.rotation);
+
+                // Drawing the spaceship (Pixel Art Style based on user image)
+                // Main Body (Blue/Cyan)
+                ctx.fillStyle = '#0055AA';
+                ctx.fillRect(-15, -10, 30, 20); // Base
+
+                // Cockpit (Yellow/Green)
+                ctx.fillStyle = '#AAFF00';
+                ctx.fillRect(0, -10, 15, 10);
+                
+                // Wings (Magenta/Purple)
+                ctx.fillStyle = '#FF00FF';
+                ctx.beginPath();
+                ctx.moveTo(-15, 0);
+                ctx.lineTo(-25, 15);
+                ctx.lineTo(5, 5);
+                ctx.fill();
+
+                ctx.beginPath();
+                ctx.moveTo(-15, -5);
+                ctx.lineTo(-25, -20);
+                ctx.lineTo(5, -10);
+                ctx.fill();
+
+                // Engine Thruster
+                ctx.fillStyle = '#00FFFF';
+                ctx.fillRect(-20, -5, 5, 10);
+
+                // Engine Flame
+                if (gameState === 'PLAYING') {
+                    ctx.fillStyle = Math.random() > 0.5 ? '#FF0055' : '#FFFF00';
+                    ctx.beginPath();
+                    ctx.moveTo(-20, 0);
+                    ctx.lineTo(-35 - (Math.random()*10), 0);
+                    ctx.lineTo(-20, 5);
+                    ctx.fill();
+                }
+
+                ctx.restore();
+            },
+
+            update: function() {
+                this.velocity += this.gravity;
+                this.y += this.velocity;
+
+                // Floor collision
+                if (this.y + this.h/2 >= canvas.height - 20) { 
+                    this.y = canvas.height - 20 - this.h/2;
+                    gameOver();
+                }
+                
+                // Ceiling collision
+                if (this.y - this.h/2 <= 0) {
+                    this.y = this.h/2;
+                    this.velocity = 0;
+                }
+            },
+
+            flap: function() {
+                this.velocity = -this.jumpStrength;
+            },
+
+            reset: function() {
+                this.y = canvas.height / 2;
+                this.velocity = 0;
+                this.rotation = 0;
+            }
+        };
+
+        const obstacles = {
+            list: [],
+            dx: 3, // Base speed
+            gap: 170, // Gap size
+            timer: 0,
+            spawnRate: 100, // Frames between spawns
+
+            draw: function() {
+                for (let i = 0; i < this.list.length; i++) {
+                    let p = this.list[i];
+                    
+                    // Style: Tech Pillars
+                    ctx.fillStyle = '#222';
+                    ctx.strokeStyle = '#00FFFF';
+                    ctx.lineWidth = 2;
+
+                    // Top Pipe
+                    ctx.fillRect(p.x, 0, p.w, p.top);
+                    ctx.strokeRect(p.x, 0, p.w, p.top);
+                    
+                    // Bottom Pipe
+                    ctx.fillRect(p.x, canvas.height - p.bottom, p.w, p.bottom);
+                    ctx.strokeRect(p.x, canvas.height - p.bottom, p.w, p.bottom);
+
+                    // Decorative Lights on pipes
+                    ctx.fillStyle = '#FF0055';
+                    ctx.beginPath();
+                    ctx.arc(p.x + p.w/2, p.top - 20, 5, 0, Math.PI*2);
+                    ctx.fill();
+                    ctx.beginPath();
+                    ctx.arc(p.x + p.w/2, canvas.height - p.bottom + 20, 5, 0, Math.PI*2);
+                    ctx.fill();
+                }
+            },
+
+            update: function() {
+                // Spawn logic
+                // Adjust spawn rate based on speed to keep distance roughly consistent
+                const adjustedSpawnRate = Math.floor(this.spawnRate / speedMultiplier);
+                
+                if (frames % adjustedSpawnRate === 0) {
+                    // Randomize gap position
+                    const minPipeHeight = 50;
+                    const maxTopPipe = canvas.height - minPipeHeight - this.gap;
+                    const topHeight = Math.floor(Math.random() * (maxTopPipe - minPipeHeight + 1) + minPipeHeight);
+                    
+                    this.list.push({
+                        x: canvas.width,
+                        w: 60,
+                        top: topHeight,
+                        bottom: canvas.height - (topHeight + this.gap),
+                        passed: false
+                    });
+                }
+
+                // Move & Remove
+                for (let i = 0; i < this.list.length; i++) {
+                    let p = this.list[i];
+                    p.x -= this.dx * speedMultiplier;
+
+                    // Collision Detection
+                    // Simple AABB (Axis-Aligned Bounding Box)
+                    // Shrink hitbox slightly for forgiveness
+                    const hitX = spaceship.x - 15;
+                    const hitY = spaceship.y - 10;
+                    const hitW = 30;
+                    const hitH = 20;
+
+                    if (
+                        hitX < p.x + p.w &&
+                        hitX + hitW > p.x &&
+                        (hitY < p.top || hitY + hitH > canvas.height - p.bottom)
+                    ) {
+                        gameOver();
+                    }
+
+                    // Score point
+                    if (p.x + p.w < spaceship.x && !p.passed) {
+                        score++;
+                        uiScore.innerText = score;
+                        p.passed = true;
+                        
+                        // Increase difficulty every 10 points
+                        if (score > 0 && score % 10 === 0) {
+                            speedMultiplier += 0.05; // 5% increase
+                            // Flash the score to indicate speed up
+                            uiScore.style.color = '#FF0055';
+                            setTimeout(() => uiScore.style.color = 'white', 500);
+                        }
+                    }
+
+                    // Remove off-screen
+                    if (p.x + p.w < 0) {
+                        this.list.shift();
+                        i--;
+                    }
+                }
+            },
+
+            reset: function() {
+                this.list = [];
+                this.dx = 3; // Reset base speed
+            }
+        };
+
+        const background = {
+            stars: [],
+            
+            init: function() {
+                for(let i=0; i<50; i++) {
+                    this.stars.push({
+                        x: Math.random() * canvas.width,
+                        y: Math.random() * canvas.height,
+                        size: Math.random() * 2,
+                        speed: Math.random() * 0.5 + 0.1
+                    });
+                }
+            },
+
+            draw: function() {
+                ctx.fillStyle = 'white';
+                for(let star of this.stars) {
+                    ctx.globalAlpha = Math.random() * 0.5 + 0.5;
+                    ctx.fillRect(star.x, star.y, star.size, star.size);
+                }
+                ctx.globalAlpha = 1.0;
+            },
+
+            update: function() {
+                for(let star of this.stars) {
+                    star.x -= star.speed * (gameState === 'PLAYING' ? 1 + (speedMultiplier-1)*2 : 0.2); // Move faster when playing
+                    if(star.x < 0) {
+                        star.x = canvas.width;
+                        star.y = Math.random() * canvas.height;
+                    }
+                }
+            }
+        };
+
+        // --- Core Functions ---
+
+        function init() {
+            background.init();
+            spaceship.reset();
+            loop();
+        }
+
+        function startGame() {
+            gameState = 'PLAYING';
+            score = 0;
+            frames = 0;
+            speedMultiplier = 1;
+            uiScore.innerText = '0';
+            startScreen.style.display = 'none';
+            gameOverScreen.style.display = 'none';
+            spaceship.reset();
+            obstacles.reset();
+        }
+
+        function gameOver() {
+            gameState = 'GAMEOVER';
+            
+            // Update High Score
+            if (score > highScore) {
+                highScore = score;
+                localStorage.setItem('flappySpaceshipHighScore', highScore);
+            }
+
+            finalScoreEl.innerText = score;
+            bestScoreEl.innerText = highScore;
+            gameOverScreen.style.display = 'block';
+        }
+
+        function loop() {
+            // Clear
+            ctx.fillStyle = '#050510';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Update
+            background.update();
+            if (gameState === 'PLAYING') {
+                spaceship.update();
+                obstacles.update();
+                frames++;
+            } else if (gameState === 'START') {
+                // Floating animation for start screen
+                spaceship.y = canvas.height/2 + Math.sin(Date.now()/300) * 10;
+                spaceship.rotation = 0;
+            }
+
+            // Draw
+            background.draw();
+            obstacles.draw();
+            spaceship.draw();
+            
+            // Draw Ground
+            ctx.fillStyle = '#333';
+            ctx.fillRect(0, canvas.height - 20, canvas.width, 20);
+            ctx.fillStyle = '#00FFFF'; // Neon strip
+            ctx.fillRect(0, canvas.height - 20, canvas.width, 2);
+
+            requestAnimationFrame(loop);
+        }
+
+        // --- Input Handling ---
+
+        function handleInput(e) {
+            if (e.type === 'keydown' && e.code !== 'Space' && e.code !== 'ArrowUp') return;
+            if (e.type === 'touchstart') e.preventDefault(); // Prevent scrolling
+
+            if (gameState === 'START' || gameState === 'GAMEOVER') {
+                // handled by buttons mostly, but allow space to restart if gameover
+                 if (gameState === 'GAMEOVER' && (e.code === 'Space' || e.type === 'touchstart')) {
+                     // Debounce slightly to prevent accidental restarts
+                     // (Optional logic could go here)
+                 }
+            } else if (gameState === 'PLAYING') {
+                spaceship.flap();
+            }
+        }
+
+        window.addEventListener('keydown', handleInput);
+        window.addEventListener('touchstart', handleInput, {passive: false});
+        window.addEventListener('mousedown', handleInput);
+
+        startBtn.addEventListener('click', startGame);
+        restartBtn.addEventListener('click', startGame);
+
+        // Start Loop
+        init();
+
+    </script>
+</body>
+</html>
